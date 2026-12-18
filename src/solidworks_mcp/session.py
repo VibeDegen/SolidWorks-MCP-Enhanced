@@ -5510,6 +5510,11 @@ class SolidWorksSession:
         bodies = binding.wrap(self._model, self._mod.IPartDoc).GetBodies2(SW_BODY_SOLID, False) or ()
         return [binding.wrap(body, self._mod.IBody2) for body in bodies]
 
+    def compare_parts(self, reference, candidate, profile="standard", linear_mm=0.001,
+                      volume_mm3=0.001, area_mm2=0.001):
+        from .comparison import compare
+        return compare(self, reference, candidate, profile, linear_mm, volume_mm3, area_mm2)
+
     @_reads_only
     def list_bodies(self) -> dict:
         """The part's solid bodies: name, volume and bounding box. A part holds

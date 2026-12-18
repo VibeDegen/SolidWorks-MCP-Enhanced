@@ -383,3 +383,28 @@ a proven battery socket:
 - Tools failing in ways this guide does not explain? Ask the user to run
   `uvx solidworks-mcp --selftest` with SolidWorks open: it shows which tool
   areas work on their installation and ends with where to report it.
+
+## Comparing saved parts
+
+Call `compare_parts(reference, candidate)` with absolute STEP/STP or SLDPRT
+paths. Use the STEP as reference for a reconstruction. Save the candidate
+first. The comparison reads disk snapshots, checks their source hashes and
+uses original model coordinates without alignment. Use standalone files
+with one solid each. External references, assemblies, unsaved edits and
+configuration selection are outside this workflow.
+
+- During modelling use `profile="quick"` for a dimensional screen. Matching
+  measurements alone give INCONCLUSIVE. No Boolean operations run.
+- For final verification use the default `standard`. Inspect each operation's
+  status before using its volume. Missing is reference minus candidate.
+  Excess is candidate minus reference. Each residual includes its own bounds.
+  Input volume and area use maximum document accuracy. Temporary Boolean
+  bodies use body mass properties, which can differ on curved geometry.
+- The absolute limits `linear_mm`, `volume_mm3` and `area_mm2` each default
+  to 0.001 in their respective units. Linear checks cover centroid and
+  bounds per coordinate. They do not certify maximum surface deviation.
+- Treat ok=false as a tool error. Otherwise read status. PASS requires
+  consistent measurements and both residual volumes within tolerance.
+  FAIL means a discrepancy. INCONCLUSIVE requires further examination.
+  Check balance_errors_mm3 and reverse_minus_forward_mm3 before drawing
+  conclusions from empty differences. Do not relax limits to force a pass.
