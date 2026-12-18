@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -106,6 +107,7 @@ def test_compare_shifted_cubes(sw, tmp_path):
     pair = [str(p) for p in paths]
     out = tmp_path / "exports"
     report = sw.compare_parts(*pair, diagnostics=True, export_dir=str(out))
+    (tmp_path / "cube-comparison.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     assert not report["diagnostics"]["order_sensitive"]
     assert len(report["exports"]) == 2
     for file, x in zip(report["exports"], (0, 10)):
@@ -117,6 +119,7 @@ def test_compare_shifted_cubes(sw, tmp_path):
             assert body["volume_mm3"] == pytest.approx(100)
             assert body["bounding_box_mm"]["min_mm"] == pytest.approx([x, 0, 0])
             assert body["bounding_box_mm"]["max_mm"] == pytest.approx([x+1, 10, 10])
+            assert file["region"] == ("missing-001" if x == 0 else "excess-001")
         finally:
             sw.close_part()
     assert report["status"] == "FAIL", report
@@ -126,6 +129,7 @@ def test_compare_shifted_cubes(sw, tmp_path):
         assert ops[key]["volume_mm3"] == pytest.approx(expected)
     for key, x in [("missing", 0), ("excess", 10)]:
         assert ops[key]["bodies"][0]["region"] == key+"-001"
+        assert ops[key]["bodies"][0]["size_mm"] == pytest.approx([1, 10, 10])
         assert ops[key]["bodies"][0]["centroid_mm"] == pytest.approx([x+.5, 5, 5])
         box = ops[key]["bodies"][0]["bounds"]
         assert box["min_mm"][0] == pytest.approx(x)

@@ -408,3 +408,25 @@ configuration selection are outside this workflow.
   FAIL means a discrepancy. INCONCLUSIVE requires further examination.
   Check balance_errors_mm3 and reverse_minus_forward_mm3 before drawing
   conclusions from empty differences. Do not relax limits to force a pass.
+
+### Locating residuals and diagnosing inconsistent volumes
+
+Standard comparisons list regions under operations.missing.bodies and
+operations.excess.bodies, largest first within each group. Each region has
+an ID, centroid, bounds, size, area and volume in the original frame.
+IDs describe the current comparison only. To inspect residuals in CAD,
+provide an absolute local `export_dir`. Successful Booleans with residuals
+create a unique subfolder of STEP files and return paths and SHA-256 hashes
+in `exports`. Empty differences produce an empty list and no files.
+Omit the option to keep all geometry temporary. Quick mode rejects exports.
+
+Use `diagnostics=true` to compare document, original body and temporary
+copy readings. Volume balance uses the same body method for inputs and
+Boolean results. The independent input comparison still uses maximum
+accuracy document properties. Check `pre_boolean_body_delta_mm3` and the
+copy deltas before attributing an order effect to a Boolean operation.
+When both differences are empty, `tracks_first_body` indicates whether
+the measured union and intersection volumes follow the first input in
+both orders beyond the configured order tolerance. This observation
+cannot establish geometric equivalence. Compare each input to itself
+and swap input order as controls. Quick mode omits Boolean diagnostics.
