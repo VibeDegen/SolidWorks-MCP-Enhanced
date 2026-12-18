@@ -38,7 +38,7 @@ def measure(session, body, props=None):
                 centroid_mm=[v*1000 for v in props[:3]], bounds=box)
 
 
-def snapshot(session, path, folder):
+def snapshot(session, path, folder, diagnostics):
     copy = Path(folder) / (uuid.uuid4().hex + path.suffix)
     shutil.copyfile(path, copy)
     before = {d.GetTitle() for d in session._open_documents()}
@@ -57,28 +57,104 @@ def snapshot(session, path, folder):
             raise SolidWorksError(f"High accuracy mass properties failed ({status}).")
         info = measure(session, bodies[0], props)
         info.update(file=path.name, count=1, accuracy="maximum")
-        return binding.wrap(bodies[0].Copy(), session._mod.IBody2), info
+        temp = binding.wrap(bodies[0].Copy(), session._mod.IBody2)
+        if diagnostics:
+            readings = {}
+            for label, obj in (("original", bodies[0]), ("copy", temp)):
+                reading = measure(session, obj)
+                readings[label] = dict(volume_mm3=reading["volume_mm3"], area_mm2=reading["area_mm2"],
+                                       faces=obj.GetFaceCount())
+            info["body_readings"] = readings
+        return temp, info
     finally:
         if session._model is not None and session._model.GetTitle() not in before:
             session._sw.CloseDoc(session._model.GetTitle())
         session._model = None
 
 
-def boolean(session, op, a, b):
+def boolean(session, op, a, b, retain=None):
     def wrap(obj):
         return binding.wrap(obj, session._mod.IBody2)
     left, right = wrap(a.Copy()), wrap(b.Copy())
     raw, code = left.Operations2(session._BODY_OPERATIONS[op], right, 0)
     if code or (op == "add" and not raw):
         return dict(status="ERROR", code=code)
-    bodies = [measure(session, wrap(obj)) for obj in (raw or ())]
+    objects = [wrap(obj) for obj in (raw or ())]
+    bodies = [measure(session, obj) for obj in objects]
+    if retain is not None:
+        retain.extend(zip(bodies, objects))
     return dict(status="OK", code=0, count=len(bodies), bodies=bodies,
                 volume_mm3=sum(x["volume_mm3"] for x in bodies))
 
 
-def compare(session, reference, candidate, profile, linear_mm, volume_mm3, area_mm2):
+def localise(kind, pairs):
+    """Rank by volume with a deterministic location tie break. Preserve COM associations."""
+    pairs.sort(key=lambda pair: (-pair[0]["volume_mm3"], pair[0]["centroid_mm"]))
+    for rank, (info, _) in enumerate(pairs, 1):
+        bounds = info["bounds"]
+        info["region"] = f"{kind}-{rank:03d}"
+        info["size_mm"] = [hi-lo for lo, hi in zip(bounds["min_mm"], bounds["max_mm"])]
+
+
+def export_regions(session, regions, directory):
+    if not regions:
+        return []
+    directory.mkdir(parents=True, exist_ok=True)
+    final = directory / ("residuals-" + uuid.uuid4().hex)
+    files = []
+    # Publish only after all exports succeed. Each feature consumes a fresh copy.
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        for info, body in regions:
+            path = Path(staging) / (info["region"] + ".step")
+            session.new_part()
+            try:
+                part = binding.wrap(session._model, session._mod.IPartDoc)
+                if part.CreateFeatureFromBody3(body.Copy(), False, 0) is None:
+                    raise SolidWorksError("Could not create a solid for " + info["region"])
+                if len(session._part_bodies()) != 1 or not session.rebuild()["rebuild_ok"]:
+                    raise SolidWorksError("Invalid temporary part for " + info["region"])
+                session.export(str(path))
+                if not path.is_file() or not path.stat().st_size:
+                    raise SolidWorksError("No STEP output for " + info["region"])
+                files.append(dict(region=info["region"], path=str(final / path.name), sha256=digest(path)))
+            finally:
+                session.close_part()
+        Path(staging).rename(final)
+    return files
+
+
+def diagnose(result):
+    ref, cand = result["reference"], result["candidate"]
+    limit = result["tolerances"]["volume_mm3"]
+    data = result["diagnostics"] = {}
+    for key, obj in (("reference", ref), ("candidate", cand)):
+        readings = obj["body_readings"]
+        v = readings["original"]["volume_mm3"]
+        data[key] = dict(body_minus_document_mm3=v-obj["volume_mm3"],
+                         copy_minus_original_mm3=readings["copy"]["volume_mm3"]-v)
+    va, vb = [obj["body_readings"]["copy"]["volume_mm3"] for obj in (ref, cand)]
+    data["pre_boolean_body_delta_mm3"] = vb-va
+    if "reverse_minus_forward_mm3" not in result:
+        return
+    ops = result["operations"]
+    data["order_sensitive"] = any(abs(v) > limit for v in result["reverse_minus_forward_mm3"].values())
+    empty = not ops["missing"]["count"] and not ops["excess"]["count"]
+    data["both_differences_empty"] = empty
+    if empty:
+        errors = {op+suffix: ops[op+suffix]["volume_mm3"]-first
+                  for op in ("union", "intersection") for suffix, first in (("", va), ("_reverse", vb))}
+        data["result_minus_first_body_mm3"] = errors
+        data["tracks_first_body"] = data["order_sensitive"] and all(abs(x) <= limit for x in errors.values())
+
+
+def compare(session, reference, candidate, profile, linear_mm, volume_mm3, area_mm2,
+            diagnostics=False, export_dir=None):
     if profile not in ("quick", "standard"):
         raise SolidWorksError("Use quick or standard.")
+    directory = Path(export_dir) if export_dir is not None else None
+    if directory is not None and (profile != "standard" or not directory.is_absolute()
+                                  or (directory.exists() and not directory.is_dir())):
+        raise SolidWorksError("Use standard with an absolute output directory.")
     if not all(math.isfinite(t) and t >= 0 for t in (linear_mm, volume_mm3, area_mm2)):
         raise SolidWorksError("Tolerances must be finite and nonnegative.")
     paths = [validate(p) for p in (reference, candidate)]
@@ -89,15 +165,24 @@ def compare(session, reference, candidate, profile, linear_mm, volume_mm3, area_
         session._previous_active = active.GetTitle()
     try:
         with tempfile.TemporaryDirectory() as folder:
-            (a, ref), (b, cand) = [snapshot(session, p, folder) for p in paths]
+            (a, ref), (b, cand) = [snapshot(session, p, folder, diagnostics) for p in paths]
             result = dict(ok=True, profile=profile, reference=ref, candidate=cand,
                           alignment="original", operations={})
             if profile == "standard":
+                regions = []
                 for name, op, x, y in [("missing", "subtract", a, b), ("excess", "subtract", b, a),
                                        ("intersection", "common", a, b), ("union", "add", a, b),
                                        ("intersection_reverse", "common", b, a),
                                        ("union_reverse", "add", b, a)]:
-                    result["operations"][name] = boolean(session, op, x, y)
+                    pairs = [] if op == "subtract" else None
+                    outcome = boolean(session, op, x, y, pairs)
+                    if pairs:
+                        localise(name, pairs)
+                        outcome["bodies"] = [info for info, _ in pairs]
+                        regions.extend(pairs)
+                    result["operations"][name] = outcome
+                if directory is not None and all(o["status"] == "OK" for o in result["operations"].values()):
+                    result["exports"] = export_regions(session, regions, directory)
     finally:
         session._model = saved
         session._bring_back_previous_active()
@@ -105,6 +190,8 @@ def compare(session, reference, candidate, profile, linear_mm, volume_mm3, area_
             raise SolidWorksError("Input changed during comparison.")
     result["files_unchanged"] = True
     assess(result, linear_mm, volume_mm3, area_mm2)
+    if diagnostics:
+        diagnose(result)
     return result
 
 

@@ -350,15 +350,20 @@ async def add_extruded_profile_on_plane(points_mm: list, plane: str, depth_mm: f
 @mcp.tool()
 async def compare_parts(reference: str, candidate: str, profile: str = "standard",
                         linear_mm: float = 0.001, volume_mm3: float = 0.001,
-                        area_mm2: float = 0.001) -> dict:
+                        area_mm2: float = 0.001, diagnostics: bool = False,
+                        export_dir: str | None = None) -> dict:
     """Compare saved single-solid STEP/STP or SLDPRT files in original coordinates.
 
     Standard checks both differences, intersection and union on temporary bodies.
     Quick checks measurements only and cannot certify a match. Read status
     (PASS, FAIL, INCONCLUSIVE, ERROR), not ok, for the verdict. Deltas are
-    candidate minus reference. Unsaved edits are excluded.
+    candidate minus reference. Unsaved edits are excluded. Standard mode
+    ranks residuals by volume. diagnostics compares body and document readings
+    before Booleans and checks operand order. Optional absolute export_dir
+    receives a new subfolder of missing/excess STEP solids, one per region.
     """
-    return await _call(_session.compare_parts, reference, candidate, profile, linear_mm, volume_mm3, area_mm2)
+    return await _call(_session.compare_parts, reference, candidate, profile, linear_mm, volume_mm3,
+                       area_mm2, diagnostics, export_dir)
 
 
 @mcp.tool()
