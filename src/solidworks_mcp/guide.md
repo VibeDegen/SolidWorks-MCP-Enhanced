@@ -14,7 +14,10 @@ short connect-time instructions first; this is the long version.
   - `add_disc` is centred on the origin, `add_cylinder` and
     `add_revolved_profile` revolve about the **Y** axis; give
     `add_revolved_profile` an `axis_mm` (two points) to turn [x, y] points about
-    any line on the Front plane instead (Pappus still holds: area x 2 pi x
+    any line in the sketch. The optional `plane` accepts front (default), top,
+    right or a reference plane name. Both profile and axis are sketch-local.
+    For a Z-axis part use `plane="top"` and [radius, -Z]. Check both Z
+    limits after revolving. (Pappus still holds: area x 2 pi x
     the centroid's distance from that line).
   - Sweeps: the path lies on the Front plane. For `add_swept_profile` it **must
     start at the origin heading +X**, and the profile is drawn on the Right

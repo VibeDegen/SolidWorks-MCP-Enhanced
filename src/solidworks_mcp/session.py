@@ -1593,20 +1593,16 @@ class SolidWorksSession:
         return self._finish_feature(revolve, name, **sketch)
 
     def add_revolved_profile(self, profile_mm: list, angle_deg: float = 360.0,
-                             name: str = "Revolve", corner_radii_mm=None, axis_mm=None) -> dict:
-        """Revolve a closed profile on the Front plane about an axis in it.
+                             name: str = "Revolve", corner_radii_mm=None, axis_mm=None, plane: str = "front") -> dict:
+        """Revolve a closed profile in local sketch coordinates (u, v) in mm.
 
-        Without axis_mm: profile_mm = [[r, z], ...] in mm, r the distance from
-        the revolve axis (the Y axis), z the position along it. With axis_mm =
-        [[x1, y1], [x2, y2]]: profile_mm gives [x, y] points on the Front plane
-        and the axis is the line through the two points, at any place and angle
-        (a hub turned about its own centre); its ends are dimensions too. The
-        polygon is auto-closed and spun `angle_deg` (default 360). Points on the
-        axis give a solid like add_cone; a profile away from it gives a ring.
-        The profile may not cross the axis. corner_radii_mm rounds corners as for
-        add_extruded_profile; corners on the axis cannot be rounded. Returns mass
-        properties.
-        """
+        Select front (default), top, right or a reference plane by name.
+        On Front (u, v) = (X, Y). On Top use (X, -Z) for a Z-axis part.
+        Without axis_mm give [radius, axial_position] about the local v axis.
+        Otherwise give [u, v] points and axis_mm = [[u1, v1], [u2, v2]].
+        The polygon closes automatically and may touch but never cross the axis.
+        angle_deg defaults to 360. corner_radii_mm rounds off-axis corners as
+        for add_extruded_profile. Returns mass properties. Use new_part first."""
         pts = self._clean_polygon(profile_mm)
         if axis_mm is None:
             if any(r < -1e-9 for r, _ in pts):
@@ -1640,11 +1636,9 @@ class SolidWorksSession:
             )
         model = self._require_model()
 
-        plane = self._first_ref_plane()
-        if plane is None:
-            raise SolidWorksError("No reference plane found in the feature tree.")
-        if not plane.Select2(False, 0):
-            raise SolidWorksError("Could not select the reference plane.")
+        ref, label = self._named_plane(plane)
+        if not ref.Select2(False, 0):
+            raise SolidWorksError(f"Could not select {label}.")
 
         sk = binding.wrap(model.SketchManager, self._mod.ISketchManager)
         sk.InsertSketch(True)

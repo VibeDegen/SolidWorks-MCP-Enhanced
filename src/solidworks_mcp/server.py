@@ -22,7 +22,7 @@ INSTRUCTIONS = """\
 Builds, measures and verifies parametric parts and assemblies in the user's running SolidWorks.
 
 Conventions
-- Millimetres and degrees. New geometry starts on the Front plane (XY) and extrudes along +Z from z = 0. add_box spans x 0..w, y 0..h; add_disc is centred on the origin; revolves turn about Y.
+- Millimetres and degrees. New geometry starts on the Front plane (XY) and extrudes along +Z from z = 0. add_box spans x 0..w, y 0..h; add_disc is centred on the origin; revolves default to Y on Front. For Z use add_revolved_profile on Top with [radius, -Z].
 - Faces are picked by direction: '+z', '-x', ... *_on_face tools take 3D points on the face and use the face facing that way through them (the top, a pocket floor, a step); '+z:outer' / '+z:inner' force the outermost / innermost one. Other tools use the outermost face.
 - Every sketch is fully defined. Tools return `dimensions` ({role: 'width@Sketch1', ...}): change one with set_dimension, or drive several from a global variable via set_equation.
 - Other orientations: add_plane (an offset, or turned about x/y/z) and build on it with add_extruded_profile_on_plane or cut_profile_through_plane.
@@ -221,19 +221,17 @@ async def add_cone(bottom_diameter_mm: float, top_diameter_mm: float,
 @mcp.tool()
 async def add_revolved_profile(profile_mm: list, angle_deg: float = 360.0,
                                name: str = "Revolve", corner_radii_mm: float | list | None = None,
-                               axis_mm: list | None = None) -> dict:
-    """Revolve a closed profile on the Front plane about an axis in it.
+                               axis_mm: list | None = None, plane: str = "front") -> dict:
+    """Revolve a closed profile in local sketch coordinates (u, v) in mm.
 
-    Without axis_mm: profile_mm = [[r, z], …] in mm, r = distance from the Y axis,
-    z = position along it. With axis_mm = [[x1, y1], [x2, y2]]: profile_mm gives
-    [x, y] points and the axis is the line through those two points, anywhere and
-    at any angle (a hub turned about its own centre). Auto-closed and spun
-    angle_deg (default 360°). Points on the axis give a solid (shafts, vases); a
-    profile away from it gives a ring. The profile may not cross the axis.
-    corner_radii_mm rounds corners as for add_extruded_profile (not those on the
-    axis). Returns mass properties. Use new_part first.
-    """
-    return await _call(_session.add_revolved_profile, profile_mm, angle_deg, name, corner_radii_mm, axis_mm)
+    Select front (default), top, right or a reference plane by name.
+    On Front (u, v) = (X, Y). On Top use (X, -Z) for a Z-axis part.
+    Without axis_mm give [radius, axial_position] about the local v axis.
+    Otherwise give [u, v] points and axis_mm = [[u1, v1], [u2, v2]].
+    The polygon closes automatically and may touch but never cross the axis.
+    angle_deg defaults to 360. corner_radii_mm rounds off-axis corners as
+    for add_extruded_profile. Returns mass properties. Use new_part first."""
+    return await _call(_session.add_revolved_profile, profile_mm, angle_deg, name, corner_radii_mm, axis_mm, plane)
 
 
 @mcp.tool()

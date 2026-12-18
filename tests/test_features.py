@@ -187,6 +187,36 @@ def test_a_disc_off_the_origin_keeps_its_centre_as_dimensions(part):
     )
 
 
+def test_revolve_top_170226_004(part):
+    # STEP section in (radius, global Z). Top sketch v points toward -Z.
+    section = [(6.3, -77), (15, -77), (15, -6.5), (42.5, -6.5),
+               (42.5, 3.5), (31, 3.5), (31, 0), (15, 0), (15, 3), (6.3, 3)]
+    hub = part.add_revolved_profile([[r, -z] for r, z in section], plane="top",
+                                    axis_mm=[[0, 77], [0, -3.5]], name="Revolve-Hub")
+    blank = math.pi * ((15**2 - 6.3**2)*80 + (42.5**2 - 15**2)*6.5 + (42.5**2 - 31**2)*3.5)
+    hole = math.pi * 2.75**2 * 10
+    assert vol(hub) == pytest.approx(blank, abs=0.001)
+    seed = part.add_hole(5.5, 36, 0, name="Hole-Bolt")
+    assert vol(seed) == pytest.approx(blank - hole, abs=0.001)
+    part.add_circular_pattern(12, 0, 0, feature_name="Hole-Bolt")
+    assert part.rebuild()["rebuild_ok"]
+    assert len(part.list_bodies()["bodies"]) == 1
+    assert vol(part.get_mass_properties()) == pytest.approx(blank - 12*hole, abs=0.001)
+    box = part.get_bounding_box()["bounding_box_mm"]
+    assert box["min_mm"] == pytest.approx([-42.5, -42.5, -77])
+    assert box["max_mm"] == pytest.approx([42.5, 42.5, 3.5])
+
+
+def test_revolve_named_plane(part):
+    with pytest.raises(SolidWorksError, match="No plane"):
+        part.add_revolved_profile([[0, 0], [2, 0], [2, 5], [0, 5]], plane="MissingPlane")
+    part.add_plane("front", offset_mm=10, name="HubPlane")
+    part.add_revolved_profile([[0, 0], [2, 0], [2, 5], [0, 5]], plane="HubPlane")
+    box = part.get_bounding_box()["bounding_box_mm"]
+    assert box["min_mm"] == pytest.approx([-2, 0, 8])
+    assert box["max_mm"] == pytest.approx([2, 5, 12])
+
+
 def test_revolve_cylinder(part):
     # general revolve reproduces a cylinder: r=10, h=20
     got = vol(part.add_revolved_profile([[0, 0], [10, 0], [10, 20], [0, 20]]))
