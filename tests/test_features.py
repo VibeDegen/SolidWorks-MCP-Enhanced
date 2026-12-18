@@ -207,6 +207,26 @@ def test_revolve_top_170226_004(part):
     assert box["max_mm"] == pytest.approx([42.5, 42.5, 3.5])
 
 
+@pytest.mark.parametrize("plane", ["right", "Slant", "top"])
+def test_revolve_axis_placement(part, plane):
+    # A radius 2 cylinder with a 10 mm axis. Check each global extremum.
+    if plane == "Slant":
+        frame = part.add_plane("front", angle_deg=30, about="y", name=plane)
+        direction = frame["x_axis"]
+    elif plane == "right":
+        direction = [0, 0, -1]
+    else:
+        direction = [0.6, 0, -0.8]
+    u, v = (6, 8) if plane == "top" else (10, 0)
+    profile = [[0, 0], [u, v], [u-v/5, v+u/5], [-v/5, u/5]]
+    result = part.add_revolved_profile(profile, plane=plane, axis_mm=[[0, 0], [u, v]])
+    assert vol(result) == pytest.approx(40 * math.pi, abs=0.001)
+    box = part.get_bounding_box()["bounding_box_mm"]
+    for sign, key in [(-1, "min_mm"), (1, "max_mm")]:
+        expected = [sign * (max(0, sign * 10 * d) + 2 * math.sqrt(1 - d*d)) for d in direction]
+        assert box[key] == pytest.approx(expected, abs=0.001)
+
+
 def test_revolve_named_plane(part):
     with pytest.raises(SolidWorksError, match="No plane"):
         part.add_revolved_profile([[0, 0], [2, 0], [2, 5], [0, 5]], plane="MissingPlane")
