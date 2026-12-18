@@ -21,6 +21,7 @@ def test_bad_inputs(tmp_path):
 @pytest.mark.parametrize("case,expected", [
     ("empty", "PASS"), ("error", "ERROR"), ("order", "INCONCLUSIVE"),
     ("balance", "INCONCLUSIVE"), ("quick", "INCONCLUSIVE"), ("difference", "FAIL"),
+    ("same_file", "PASS"), ("mixed_formats", "INCONCLUSIVE"),
 ])
 def test_verdict(case, expected):
     info = dict(centroid_mm=[0]*3, bounds=dict(min_mm=[0]*3, max_mm=[10]*3),
@@ -42,7 +43,14 @@ def test_verdict(case, expected):
         for key in ops:
             v = 900 if key.startswith("intersection") else 1100 if key.startswith("union") else 100
             ops[key].update(count=1, volume_mm3=v)
-    report = dict(reference=info, candidate=info, operations=ops)
+    report = dict(reference=info.copy(), candidate=info.copy(), operations=ops)
+    if case in ("same_file", "mixed_formats"):
+        for side in ("reference", "candidate"):
+            report[side].update(volume_mm3=999.97, body_volume_mm3=1000)
+        if case == "mixed_formats":
+            report["candidate"].update(volume_mm3=1000.01, body_volume_mm3=1000.06)
+            for op in ("union_reverse", "intersection_reverse"):
+                ops[op]["volume_mm3"] = 1000.06
     assess(report, 0.001, 0.001, 0.001)
     assert report["status"] == expected
 

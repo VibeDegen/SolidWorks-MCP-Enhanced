@@ -38,7 +38,7 @@ def measure(session, body, props=None):
                 centroid_mm=[v*1000 for v in props[:3]], bounds=box)
 
 
-def snapshot(session, path, folder, diagnostics):
+def snapshot(session, path, folder, diagnostics, standard):
     copy = Path(folder) / (uuid.uuid4().hex + path.suffix)
     shutil.copyfile(path, copy)
     before = {d.GetTitle() for d in session._open_documents()}
@@ -58,10 +58,15 @@ def snapshot(session, path, folder, diagnostics):
         info = measure(session, bodies[0], props)
         info.update(file=path.name, count=1, accuracy="maximum")
         temp = binding.wrap(bodies[0].Copy(), session._mod.IBody2)
+        if standard or diagnostics:
+            # Boolean results use IBody2 mass properties. Balance against that
+            # same method, never against the document's integration settings.
+            baseline = measure(session, temp)
+            info["body_volume_mm3"] = baseline["volume_mm3"]
         if diagnostics:
             readings = {}
             for label, obj in (("original", bodies[0]), ("copy", temp)):
-                reading = measure(session, obj)
+                reading = baseline if label == "copy" else measure(session, obj)
                 readings[label] = dict(volume_mm3=reading["volume_mm3"], area_mm2=reading["area_mm2"],
                                        faces=obj.GetFaceCount())
             info["body_readings"] = readings
@@ -165,7 +170,8 @@ def compare(session, reference, candidate, profile, linear_mm, volume_mm3, area_
         session._previous_active = active.GetTitle()
     try:
         with tempfile.TemporaryDirectory() as folder:
-            (a, ref), (b, cand) = [snapshot(session, p, folder, diagnostics) for p in paths]
+            (a, ref), (b, cand) = [snapshot(session, p, folder, diagnostics, profile == "standard")
+                                   for p in paths]
             result = dict(ok=True, profile=profile, reference=ref, candidate=cand,
                           alignment="original", operations={})
             if profile == "standard":
@@ -214,8 +220,10 @@ def assess(result, linear, volume, area):
     else:
         missing, excess, common, union = [ops[k]["volume_mm3"] for k in
                                           ("missing", "excess", "intersection", "union")]
-        errors = [common+missing-a["volume_mm3"], common+excess-b["volume_mm3"],
+        errors = [common+missing-a.get("body_volume_mm3", a["volume_mm3"]),
+                  common+excess-b.get("body_volume_mm3", b["volume_mm3"]),
                   union-common-missing-excess]
+        result["balance_basis"] = "IBody2.GetMassProperties"
         result["balance_errors_mm3"] = dict(reference=errors[0], candidate=errors[1], union=errors[2])
         order = {k: ops[k + "_reverse"]["volume_mm3"] - ops[k]["volume_mm3"]
                  for k in ("intersection", "union")}
@@ -224,6 +232,8 @@ def assess(result, linear, volume, area):
                 or any(ops[k]["count"] != ops[k + "_reverse"]["count"] for k in order)
                 or (not missing and not excess and (abs(dv) > volume or not ops["intersection"]["count"]))):
             result["status"] = "INCONCLUSIVE"
-            result["reason"] = "Boolean volumes, body counts or input measurements disagree."
+            result["reason"] = ("Reversing Boolean operands changes measured volume beyond tolerance."
+                                if max(map(abs, order.values())) > volume else
+                                "Boolean volumes, body counts or input measurements disagree.")
         else:
             result["status"] = "PASS" if match and max(missing, excess) <= volume else "FAIL"
